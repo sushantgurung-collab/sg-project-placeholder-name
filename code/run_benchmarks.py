@@ -1,21 +1,27 @@
 """
-Benchmark Execution Runner for Cybersecurity Vulnerability XML Parsing.
-Executes prompt engineering strategies across local LLMs:
-  - Main Model: Qwen/Qwen2.5-1.5B-Instruct
-  - Baseline Model: SmolLM2-1.7B-Instruct
-Evaluates performance across the 2x2 Structural & Contextual Stress Matrix
-and exports granular metrics to results/metrics.csv.
+Unified 4-Stage Benchmark Execution Runner.
+
+Evaluates models and interventions across the 4-Stage Production Pipeline:
+  - Stage 1: Prompt Baseline (1.5B / 1.7B Un-tuned)
+  - Stage 2: Schema-Constrained Decoding (1.5B + Grammar Masking)
+  - Stage 3: Parameter-Efficient Fine-Tuning (Qwen2.5-1.5B + LoRA)
+  - Stage 4: Parameter Scale Baseline (Qwen2.5-7B-Instruct Oracle)
+Exports results to results/metrics.csv with stage tagging.
 """
 
+from prompts import get_prompt_by_strategy
 from evaluator import evaluate_output
-from prompts import build_prompt
+from constrained_decoder import process_constrained_completion
 import csv
 import json
 import os
 import sys
 import time
+from typing import Optional
+
 import torch
-from transformers import AutoTokenizer, AutoModelForCausalLM
+from peft import PeftModel
+from transformers import AutoModelForCausalLM, AutoTokenizer
 
 # Ensure script directory is in Python path for local module imports
 script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -24,89 +30,77 @@ if script_dir not in sys.path:
 
 
 def get_paths():
-    """Returns dataset input path and metrics CSV output path relative to script."""
+    """Returns path definitions relative to script directory."""
     base_dir = os.path.dirname(script_dir)
     dataset_path = os.path.join(base_dir, "data", "processed", "dataset.json")
     results_dir = os.path.join(base_dir, "results")
+    lora_dir = os.path.join(base_dir, "results", "lora_adapter")
     os.makedirs(results_dir, exist_ok=True)
     metrics_path = os.path.join(results_dir, "metrics.csv")
-    return dataset_path, metrics_path
+    return dataset_path, metrics_path, lora_dir
 
 
-def load_model_and_tokenizer(model_id: str):
-    """Loads tokenizer and CausalLM model onto available torch device."""
-    print(f"Loading model: {model_id}...")
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-
+def load_model_and_tokenizer(model_id: str, lora_path: Optional[str] = None):
+    """Loads base model or PEFT adapter with dynamic device placement."""
+    print(
+        f"Loading architecture: {model_id} (LoRA: {lora_path is not None})...")
     tokenizer = AutoTokenizer.from_pretrained(model_id, trust_remote_code=True)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
-    if device == "cuda":
-        model = AutoModelForCausalLM.from_pretrained(
-            model_id,
-            torch_dtype=torch.float16,
-            device_map="cuda",
-            trust_remote_code=True,
-        )
-    else:
-        model = AutoModelForCausalLM.from_pretrained(
-            model_id,
-            torch_dtype=torch.float32,
-            trust_remote_code=True,
-        )
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    torch_dtype = torch.float16 if device == "cuda" else torch.float32
 
+    model = AutoModelForCausalLM.from_pretrained(
+        model_id,
+        torch_dtype=torch_dtype,
+        device_map="auto" if device == "cuda" else None,
+        trust_remote_code=True,
+    )
+
+    if lora_path and os.path.exists(lora_path):
+        print(f"Attaching LoRA adapter weights from {lora_path}...")
+        model = PeftModel.from_pretrained(model, lora_path)
+
+    model.eval()
     return model, tokenizer, device
 
 
-def generate_response(
-    model, tokenizer, device, prompt_text: str, max_new_tokens: int = 300
-) -> str:
-    """Generates completion text from model prompt."""
-    inputs = tokenizer(prompt_text, return_tensors="pt").to(device)
+def generate_completion(model, tokenizer, prompt: str, device: str) -> tuple:
+    """Generates text completion and records inference latency."""
+    inputs = tokenizer(prompt, return_tensors="pt").to(device)
+    start_time = time.time()
+
     with torch.no_grad():
         outputs = model.generate(
             **inputs,
-            max_new_tokens=max_new_tokens,
-            do_sample=False,
+            max_new_tokens=300,
             temperature=0.0,
+            do_sample=False,
             pad_token_id=tokenizer.pad_token_id,
         )
-    input_len = inputs["input_ids"].shape[1]
-    generated_tokens = outputs[0][input_len:]
-    return tokenizer.decode(generated_tokens, skip_special_tokens=True).strip()
+
+    latency = time.time() - start_time
+    generated_tokens = outputs[0][inputs["input_ids"].shape[1]:]
+    text = tokenizer.decode(generated_tokens, skip_special_tokens=True)
+    return text.strip(), latency
 
 
 def run_benchmark_suite(sample_limit: int = 100):
-    """Executes full evaluation benchmark suite across models and 2x2 matrix combinations."""
-    dataset_path, output_csv = get_paths()
-
-    if not os.path.exists(dataset_path):
-        raise FileNotFoundError(
-            f"Processed dataset not found at {dataset_path}. Run code/dataset_curator.py first."
-        )
+    """Runs the 4-Stage Benchmark Pipeline and writes metrics.csv."""
+    dataset_path, metrics_path, lora_dir = get_paths()
 
     with open(dataset_path, "r", encoding="utf-8") as f:
         dataset = json.load(f)[:sample_limit]
 
-    models_to_evaluate = [
-        "Qwen/Qwen2.5-1.5B-Instruct",
-        "HuggingFaceTB/SmolLM2-1.7B-Instruct",
-    ]
-
-    strategies = ["zero_shot", "system_constraint",
-                  "few_shot_1", "few_shot_3", "cot"]
-    schemas = ["flat", "nested"]
-
     fieldnames = [
+        "stage",
         "model_name",
-        "strategy",
-        "schema_type",
         "sample_id",
-        "cve_id",
         "context_density",
-        "word_count",
-        "valid_xml",
+        "schema_type",
+        "prompt_strategy",
+        "xml_valid",
         "constraint_compliant",
         "precision",
         "recall",
@@ -114,82 +108,127 @@ def run_benchmark_suite(sample_limit: int = 100):
         "latency_seconds",
     ]
 
-    with open(output_csv, "w", newline="", encoding="utf-8") as csvfile:
+    with open(metrics_path, "w", newline="", encoding="utf-8") as csvfile:
         writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
         writer.writeheader()
         csvfile.flush()
 
-        for model_id in models_to_evaluate:
-            model_short = "Qwen2.5-1.5B" if "Qwen" in model_id else "SmolLM2-1.7B"
-            try:
-                model, tokenizer, device = load_model_and_tokenizer(model_id)
-            except Exception as e:
-                print(f"Error loading {model_id}: {e}. Skipping model.")
-                continue
+        # Define 4-Stage Execution Blueprint
+        stages = [
+            {
+                "stage_tag": "stage_1_prompt",
+                "model_id": "Qwen/Qwen2.5-1.5B-Instruct",
+                "use_lora": False,
+                "use_constrained": False,
+                "strategies": [
+                    "zero_shot",
+                    "system_constraint",
+                    "few_shot_1",
+                    "few_shot_3",
+                    "cot",
+                ],
+            },
+            {
+                "stage_tag": "stage_2_constrained",
+                "model_id": "Qwen/Qwen2.5-1.5B-Instruct",
+                "use_lora": False,
+                "use_constrained": True,
+                "strategies": ["system_constraint"],
+            },
+            {
+                "stage_tag": "stage_3_lora",
+                "model_id": "Qwen/Qwen2.5-1.5B-Instruct",
+                "use_lora": True,
+                "use_constrained": False,
+                "strategies": ["system_constraint"],
+            },
+            {
+                "stage_tag": "stage_4_scale_7b",
+                "model_id": "Qwen/Qwen2.5-7B-Instruct",
+                "use_lora": False,
+                "use_constrained": False,
+                "strategies": ["system_constraint"],
+            },
+        ]
 
-            for strategy in strategies:
-                for schema_type in schemas:
-                    print(
-                        f"Benchmarking: Model={model_short} | Strategy={strategy} | Schema={schema_type}"
+        for stage_cfg in stages:
+            stage_tag = stage_cfg["stage_tag"]
+            model_id = stage_cfg["model_id"]
+            lora_path = lora_dir if stage_cfg["use_lora"] else None
+
+            print(f"\n==========================================")
+            print(f" Executing {stage_tag.upper()} on {model_id}")
+            print(f"==========================================")
+
+            model, tokenizer, device = load_model_and_tokenizer(
+                model_id, lora_path)
+
+            for entry in dataset:
+                sample_id = entry["sample_id"]
+                density = entry["context_density"]
+                desc = entry["description"]
+
+                for schema in ["flat", "nested"]:
+                    gt_xml = (
+                        entry["ground_truth_flat_xml"]
+                        if schema == "flat"
+                        else entry["ground_truth_nested_xml"]
                     )
 
-                    for sample in dataset:
-                        description = sample["description"]
-                        target_gt = (
-                            sample["ground_truth_flat_xml"]
-                            if schema_type == "flat"
-                            else sample["ground_truth_nested_xml"]
+                    for strat in stage_cfg["strategies"]:
+                        prompt = get_prompt_by_strategy(
+                            strategy_name=strat,
+                            description=desc,
+                            schema_type=schema,
+                            dataset=dataset,
                         )
 
-                        prompt = build_prompt(
-                            strategy, description, schema_type)
+                        raw_out, latency = generate_completion(
+                            model, tokenizer, prompt, device
+                        )
 
-                        start_time = time.time()
-                        try:
-                            raw_output = generate_response(
-                                model, tokenizer, device, prompt
-                            )
-                        except Exception as gen_err:
-                            print(
-                                f"Generation error on sample {sample['sample_id']}: {gen_err}"
-                            )
-                            raw_output = ""
-                        latency = round(time.time() - start_time, 3)
+                        # Apply Stage 2 constrained decoding if specified
+                        if stage_cfg["use_constrained"]:
+                            final_out = process_constrained_completion(raw_out)
+                        else:
+                            final_out = raw_out
 
-                        eval_results = evaluate_output(
-                            raw_output, target_gt, sample["metadata"]
+                        eval_res = evaluate_output(
+                            raw_output=final_out,
+                            ground_truth_xml=gt_xml,
+                            target_metadata=entry["metadata"],
                         )
 
                         writer.writerow(
                             {
-                                "model_name": model_short,
-                                "strategy": strategy,
-                                "schema_type": schema_type,
-                                "sample_id": sample["sample_id"],
-                                "cve_id": sample["cve_id"],
-                                "context_density": sample["context_density"],
-                                "word_count": sample["word_count"],
-                                "valid_xml": eval_results["valid_xml"],
-                                "constraint_compliant": eval_results[
+                                "stage": stage_tag,
+                                "model_name": model_id.split("/")[-1],
+                                "sample_id": sample_id,
+                                "context_density": density,
+                                "schema_type": schema,
+                                "prompt_strategy": strat,
+                                "xml_valid": eval_res["xml_valid"],
+                                "constraint_compliant": eval_res[
                                     "constraint_compliant"
                                 ],
-                                "precision": eval_results["precision"],
-                                "recall": eval_results["recall"],
-                                "f1_score": eval_results["f1_score"],
-                                "latency_seconds": latency,
+                                "precision": eval_res["precision"],
+                                "recall": eval_res["recall"],
+                                "f1_score": eval_res["f1_score"],
+                                "latency_seconds": round(latency, 3),
                             }
                         )
-                        csvfile.flush()  # Force write each row to disk immediately
+                        csvfile.flush()
 
+            # Free up VRAM between model switches
             del model
             del tokenizer
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
 
     print(
-        f"Benchmark Execution Complete. Metrics successfully exported to: {output_csv}"
+        f"\n4-Stage Pipeline Execution Complete! Metrics exported to: {metrics_path}"
     )
 
 
 if __name__ == "__main__":
-    run_benchmark_suite(sample_limit=2)
+    run_benchmark_suite(sample_limit=100)

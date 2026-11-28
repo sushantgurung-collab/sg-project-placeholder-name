@@ -4,7 +4,7 @@ Defines template generators for 4 distinct prompting strategies across
 Flat and Nested XML targets.
 """
 
-from typing import Dict, Any
+from typing import Any, Dict, List, Optional
 
 
 def get_naive_zero_shot_prompt(description: str, schema_type: str = "flat") -> str:
@@ -70,7 +70,8 @@ def get_few_shot_prompt(
 ) -> str:
     """Generates a Few-Shot In-Context Learning prompt (1-shot or 3-shot)."""
     system_base = get_system_constraint_prompt(
-        description="", schema_type=schema_type)
+        description="", schema_type=schema_type
+    )
 
     shot_1 = (
         "EXAMPLE 1:\n"
@@ -113,7 +114,8 @@ def get_few_shot_prompt(
 def get_chain_of_thought_prompt(description: str, schema_type: str = "flat") -> str:
     """Generates a Structured Chain-of-Thought (CoT) prompt."""
     system_base = get_system_constraint_prompt(
-        description="", schema_type=schema_type)
+        description="", schema_type=schema_type
+    )
     return (
         f"{system_base}\n\n"
         "INSTRUCTION: Perform step-by-step entity extraction first inside a <reasoning> tag, "
@@ -140,3 +142,17 @@ def build_prompt(
         return get_chain_of_thought_prompt(description, schema_type)
     else:
         raise ValueError(f"Unknown prompting strategy: {strategy}")
+
+
+def get_prompt_by_strategy(
+    strategy_name: str,
+    description: str,
+    schema_type: str = "flat",
+    dataset: Optional[List[Dict[str, Any]]] = None,
+) -> str:
+    """Compatibility wrapper routing benchmark runner strategy calls to build_prompt."""
+    return build_prompt(
+        strategy=strategy_name,
+        description=description,
+        schema_type=schema_type,
+    )
