@@ -1,0 +1,76 @@
+\documentclass[11pt,a4paper]{article}
+
+% --- Essential Packages ---
+\usepackage[utf8]{inputenc}
+\usepackage[top=1in, bottom=1.1in, left=1in, right=1in, headheight=45pt, headsep=15pt, footskip=45pt]{geometry}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{cite}
+\usepackage{microtype}
+\usepackage{listings}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{hyperref}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{float}
+
+% --- Float & Heading Spacing Adjustments ---
+\setlength{\textfloatsep}{12pt plus 2pt minus 2pt}
+\setlength{\floatsep}{10pt plus 2pt minus 2pt}
+\setlength{\intextsep}{10pt plus 2pt minus 2pt}
+
+% --- Colour Definitions ---
+\definecolor{titlepurple}{HTML}{5E0035}
+\definecolor{codegray}{rgb}{0.95,0.95,0.95}
+\definecolor{codekeyword}{rgb}{0.0,0.4,0.7}
+\definecolor{codestring}{rgb}{0.1,0.5,0.1}
+
+% --- Hyperlink & Citation Colour Setup ---
+\hypersetup{
+    colorlinks=true,
+    linkcolor=titlepurple,
+    citecolor=titlepurple,
+    urlcolor=titlepurple
+}
+
+% --- Section Heading Formatting ---
+\titleformat{\section}{\large\bfseries\color{titlepurple}}{\thesection}{1em}{}
+\titleformat{\subsection}{\normalfont\bfseries\color{titlepurple}}{\thesubsection}{1em}{}
+\titleformat{\subsubsection}{\normalfont\bfseries\color{titlepurple}}{\thesubsubsection}{1em}{}
+
+\titlespacing*{\section}{0pt}{2.0ex plus 0.4ex minus 0.2ex}{1.0ex plus 0.2ex}
+\titlespacing*{\subsection}{0pt}{1.5ex plus 0.3ex minus 0.2ex}{0.8ex plus 0.2ex}
+\titlespacing*{\subsubsection}{0pt}{1.2ex plus 0.2ex minus 0.1ex}{0.5ex plus 0.1ex}
+
+% --- Code Listing Configuration ---
+\lstset{
+    backgroundcolor=\color{codegray},
+    basicstyle=\ttfamily\footnotesize,
+    breaklines=true,
+    captionpos=b,
+    commentstyle=\color{gray},
+    keywordstyle=\color{codekeyword},
+    stringstyle=\color{codestring},
+    showstringspaces=false,
+    frame=single
+}
+
+% --- Global Header & Footer Configuration ---
+\pagestyle{fancy}
+\fancyhf{}
+
+% Header
+\fancyhead[L]{\raisebox{-0.15\height}{\includegraphics[height=1.25cm]{figures/essex_logo.png}}}
+\fancyhead[R]{\small CE893-7-AU-CO \\ \underline{Generative Artificial Intelligence}}
+
+% Footer
+\fancyfoot[L]{\fontsize{8}{9.5}\selectfont \textbf{Colchester Campus}\\ Wivenhoe Park\\ Colchester CO4 3SQ\\ United Kingdom}
+\fancyfoot[R]{\thepage}
+
+\renewcommand{\headrulewidth}{0.6pt}
+\renewcommand{\footrulewidth}{0.6pt}
