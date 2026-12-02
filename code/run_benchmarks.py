@@ -2,7 +2,7 @@
 Unified 4-Stage Benchmark Execution Runner.
 
 Evaluates models and interventions across the 4-Stage Production Pipeline:
-  - Stage 1: Prompt Baseline (1.5B / 1.7B Un-tuned)
+  - Stage 1: Prompt Baseline (1.5B Un-tuned)
   - Stage 2: Schema-Constrained Decoding (1.5B + Grammar Masking)
   - Stage 3: Parameter-Efficient Fine-Tuning (Qwen2.5-1.5B + LoRA)
   - Stage 4: Parameter Scale Baseline (Qwen2.5-7B-Instruct Oracle)
@@ -36,8 +36,7 @@ def get_paths():
     results_dir = os.path.join(base_dir, "results")
     lora_dir = os.path.join(base_dir, "results", "lora_adapter")
     os.makedirs(results_dir, exist_ok=True)
-    metrics_path = os.path.join(results_dir, "metrics.csv")
-    return dataset_path, metrics_path, lora_dir
+    return dataset_path, results_dir, lora_dir
 
 
 def load_model_and_tokenizer(model_id: str, lora_path: Optional[str] = None):
@@ -86,12 +85,16 @@ def generate_completion(model, tokenizer, prompt: str, device: str) -> tuple:
     return text.strip(), latency
 
 
-def run_benchmark_suite(sample_limit: int = 100):
-    """Runs the 4-Stage Benchmark Pipeline and writes metrics.csv."""
-    dataset_path, metrics_path, lora_dir = get_paths()
+def run_benchmark_suite(
+    start_idx: int = 0,
+    end_idx: int = 100,
+    output_csv: str = "results/metrics.csv",
+):
+    """Runs the 4-Stage Benchmark Pipeline and writes metrics CSV."""
+    dataset_path, _, lora_dir = get_paths()
 
     with open(dataset_path, "r", encoding="utf-8") as f:
-        dataset = json.load(f)[:sample_limit]
+        dataset = json.load(f)[start_idx:end_idx]
 
     fieldnames = [
         "stage",
@@ -108,7 +111,7 @@ def run_benchmark_suite(sample_limit: int = 100):
         "latency_seconds",
     ]
 
-    with open(metrics_path, "w", newline="", encoding="utf-8") as csvfile:
+    with open(output_csv, "w", newline="", encoding="utf-8") as csvfile:
         writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
         writer.writeheader()
         csvfile.flush()
@@ -157,7 +160,8 @@ def run_benchmark_suite(sample_limit: int = 100):
             lora_path = lora_dir if stage_cfg["use_lora"] else None
 
             print(f"\n==========================================")
-            print(f" Executing {stage_tag.upper()} on {model_id}")
+            print(
+                f" Executing {stage_tag.upper()} on {model_id} (Samples {start_idx} to {end_idx})")
             print(f"==========================================")
 
             model, tokenizer, device = load_model_and_tokenizer(
@@ -226,9 +230,19 @@ def run_benchmark_suite(sample_limit: int = 100):
                 torch.cuda.empty_cache()
 
     print(
-        f"\n4-Stage Pipeline Execution Complete! Metrics exported to: {metrics_path}"
+        f"\n4-Stage Pipeline Execution Complete! Metrics exported to: {output_csv}"
     )
 
 
 if __name__ == "__main__":
-    run_benchmark_suite(sample_limit=100)
+    # Standard Full Suite Execution (100 Samples / 1,600 Total Inferences)
+    run_benchmark_suite(start_idx=0, end_idx=100,
+                        output_csv="results/metrics.csv")
+
+    # --- Parallel Compute Workaround (Google Colab Free-Tier Timeout Management) ---
+    # To bypass Google Colab GPU session timeout limits, the evaluation was split 50/50:
+    # Account A (Batch 1 - Samples 0 to 50):
+    # run_benchmark_suite(start_idx=0, end_idx=50, output_csv="results/metrics_part1.csv")
+
+    # Account B (Batch 2 - Samples 50 to 100):
+    # run_benchmark_suite(start_idx=50, end_idx=100, output_csv="results/metrics_part2.csv")
