@@ -40,6 +40,17 @@ def load_metrics(metrics_path: str) -> pd.DataFrame:
             f"Metrics file not found at {metrics_path}. Execute Day 5 first.")
 
     df = pd.read_csv(metrics_path)
+
+    # Standardize column headers for plotting compatibility
+    rename_dict = {}
+    if "xml_valid" in df.columns and "valid_xml" not in df.columns:
+        rename_dict["xml_valid"] = "valid_xml"
+    if "prompt_strategy" in df.columns and "strategy" not in df.columns:
+        rename_dict["prompt_strategy"] = "strategy"
+
+    if rename_dict:
+        df.rename(columns=rename_dict, inplace=True)
+
     # Convert boolean indicators to float percentages (0.0 to 100.0)
     df["valid_xml_pct"] = df["valid_xml"].astype(int) * 100.0
     df["constraint_compliant_pct"] = df["constraint_compliant"].astype(
