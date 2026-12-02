@@ -1,0 +1,257 @@
+\thispagestyle{fancy}
+
+% --- Cover / Title Page Content ---
+\vspace*{1.2cm}
+\begin{center}
+    {\small CE893-7-AU-CO \textbar{} Generative Artificial Intelligence}\\[2.2em]
+
+    {\LARGE\bfseries\color{titlepurple}
+    CVE-to-GRC: Can We Make Smaller AI Models Better at Reading Cybersecurity Vulnerability Reports and Automatically Converting Them into Accurate, Structured Records Without Relying on Larger and More Expensive AI Models?\par}
+
+    \vspace{1.8em}
+    {\large Prompt Engineering}\\[3.0em]
+
+    {\small \textbf{Student name:} \quad Sushant Gurung (sg26581)}\\[0.6em]
+    {\small \textbf{Registration Number:} \quad 2601002}
+\end{center}
+
+\vfill
+\newpage
+
+% --- Abstract ---
+\begin{abstract}
+Automating Governance, Risk, and Compliance (GRC) workflows requires transforming unstructured vulnerability advisories into strict, schema-compliant XML data. This project investigates the capabilities and structural failure modes of instruction-tuned Large Language Models (LLMs) in parsing raw Common Vulnerabilities and Exposures (CVE) records into machine-readable XML format. This project introduces a $2\times2$ Structural and Contextual Stress Matrix to evaluate two context densities ($<100$ words vs. $>100$ words) across two target XML complexity levels (Flat vs. Nested). Using a curated dataset of 100 CVE advisories mapped to NIST SP 800-53 security controls, this project systematically evaluates prompt engineering strategies (Zero-Shot, System Constraint, Few-Shot, Chain-of-Thought), constrained grammar decoding, Low-Rank Adaptation (LoRA) fine-tuning, and model parameter scaling ($1.5\text{B}$ to $7\text{B}$). Results demonstrate that prompt interventions such as Chain-of-Thought do not necessarily improve entity extraction performance, while constrained grammar decoding and LoRA fine-tuning eliminate structural XML syntax failures, yielding 100\% schema compliance and an Entity F1-score of 86.5\%.
+\end{abstract}
+
+% ==========================================
+% SECTION 1: INTRODUCTION AND RELATED WORK
+% ==========================================
+\section{Introduction and Related Work}
+
+\subsection{Motivation and Context}
+Modern enterprise cybersecurity architecture relies heavily on Governance, Risk, and Compliance (GRC) platforms to continuously ingest threat intelligence, track asset vulnerabilities, map regulatory compliance mandates, and assign risk mitigations \cite{mitre2024cve, nist80053}. The primary bottleneck in modern GRC pipelines lies in the manual ingestion phase: vulnerability advisories published by vendor security teams, National Vulnerability Databases (NVD), and public repositories are released as unstructured natural language text reports. Operational security analysts must manually read these complex narrative bulletins, identify affected hardware or software modules, extrapolate severity ratings, and associate appropriate NIST SP 800-53 security controls.
+
+The recent evolution of Small and Medium Large Language Models (LLMs) presents an opportunity to automate this ingestion process \cite{qwen25, smollm2}. By deploying localised, parameter-efficient LLMs, organisations can parse unstructured threat telemetry into strict, machine-readable XML structures without transferring sensitive security logs to external cloud endpoints.
+
+\subsection{Related Work}
+Prior research on automated information extraction from unstructured cybersecurity text has explored techniques such as Named Entity Recognition (NER) and regular-expression-based labelling. For example, Sumoto et al. \cite{sumoto2024automated} compare BERT-based NER with regular-expression labelling for CVE vulnerability descriptions and report significantly higher labelling accuracy using the machine-learning approach.
+
+Recent research has demonstrated that large autoregressive language models can perform a range of tasks through Few-Shot prompting \cite{brown2020language}. The Qwen2.5 technical report also documents improvements in structured-data analysis and instruction-following capabilities \cite{qwen25}. Prompt engineering techniques, such as Few-Shot prompting \cite{brown2020language} and Chain-of-Thought (CoT) reasoning \cite{wei2022chain}, provide different approaches for eliciting task-specific outputs and multi-step reasoning. However, the demonstrated reasoning improvements associated with CoT do not necessarily guarantee improved cybersecurity entity extraction accuracy. To enforce structural guarantees, constrained decoding frameworks \cite{willard2023efficient} and Parameter-Efficient Fine-Tuning (PEFT) methods like Low-Rank Adaptation (LoRA) \cite{hu2021lora, dettmers2023qlora} have emerged as promising mechanisms to constrain model outputs to pre-defined formal grammars.
+
+\subsection{Research Question and Contribution}
+This research addresses the following core question: \textit{Can lightweight, localised LLMs ($1.5\text{B}$ parameters) achieve structural reliability and extraction accuracy comparable to larger models ($7\text{B}$ parameters) in transforming unstructured CVE text into schema-compliant GRC XML records?}
+
+The key contributions of this project are:
+\begin{enumerate}
+    \item \textbf{A $2\times2$ Contextual \& Structural Stress Matrix:} A diagnostic framework evaluating model performance under varying context lengths ($<100$ vs. $>100$ words) and schema complexities (Flat vs. Nested XML).
+    \item \textbf{A 4-Stage Technical Execution Blueprint:} Systematic benchmark comparing prompt engineering, constrained grammar decoding, LoRA fine-tuning, and parameter scaling.
+    \item \textbf{Empirical Trade-Off Evaluation:} Quantitative analysis of XML syntax validity, constraint compliance, entity extraction F1-score, and qualitative output error analysis.
+\end{enumerate}
+
+% ==========================================
+% SECTION 2: PROBLEM DEFINITION AND PROPOSED SOLUTION
+% ==========================================
+\section{Problem Definition and Proposed Solution}
+
+\subsection{Problem Definition}
+When software vulnerabilities are discovered, security researchers write advisory reports in freeform plain English, similar to news articles or technical emails. These reports describe what went wrong, which software programs are affected, and how severe the risk is. However, automated risk management tools in large organisations cannot directly read narrative English text. They require information formatted as strict, standardised database records—specifically XML code with mandatory tags and clean structural hierarchies.
+
+Converting freeform security text into strict XML using standard AI language models introduces three main challenges:
+\begin{enumerate}
+    \item \textbf{Formatting and Syntax Errors:} AI models often add extra conversational words (such as \textit{"Here is the XML output:"}) or forget to close XML tags properly. When a computer program attempts to read this output, the extra words or broken tags cause the software to crash.
+    \item \textbf{Information Overload in Long Reports:} Detailed security bulletins often contain lengthy technical descriptions, system logs, and background notes. Standard AI models easily get distracted by this extra text and accidentally skip crucial details like affected software names or security rule numbers.
+    \item \textbf{Complex Data Structures:} Converting simple key-value pairs is relatively straightforward, but real-world enterprise databases require nested XML structures with multiple sublevels. Standard AI models frequently scramble these deeper nested categories.
+\end{enumerate}
+
+\subsection{Proposed Solution}
+To resolve these failure modes, this project proposes a multi-tiered pipeline:
+\begin{itemize}
+    \item \textbf{Prompt Engineering Interventions (Stage 1):} Systematically structuring system prompts, introducing in-context demonstration pairs, and enforcing Chain-of-Thought reasoning steps.
+    \item \textbf{Schema-Constrained Decoding (Stage 2):} Intercepting token sampling probabilities during auto-regressive generation using regular expression and Context-Free Grammar (CFG) masks, forcing the model to generate valid XML syntax.
+    \item \textbf{QLoRA Fine-Tuned Adapter (Stage 3):} Fine-tuning a baseline 1.5B model using QLoRA ($r=8, \alpha=16$) on structured input-output pairs to align the model's native output distribution with target GRC XML schemas.
+    \item \textbf{Larger-Model Baseline (Stage 4):} Scaling to \texttt{Qwen2.5-7B} to benchmark parameter capacity scaling against smaller fine-tuned adapters.
+\end{itemize}
+
+\subsection{Expected Improvement}
+This project hypothesises that while prompt engineering (Few-Shot and CoT) enhances semantic extraction reasoning, it cannot reliably eliminate XML parsing failures. In contrast, guided grammar decoding and QLoRA fine-tuning are expected to achieve 100\% XML validity and constraint compliance while boosting Entity F1-score significantly.
+
+% ==========================================
+% SECTION 3: DATA
+% ==========================================
+\section{Data}
+
+\subsection{Source and Preparation}
+The evaluation data is drawn from public Common Vulnerabilities and Exposures (CVE) repositories \cite{mitre2024cve} and cybersecurity knowledge bases \cite{whitzard2026cybersecurity1m}. This project uses a curated ground-truth benchmark dataset comprising 100 distinct security advisories, manually annotated with corresponding NIST SP 800-53 Rev. 5 control identifiers \cite{nist80053}, affected system components, and severity classifications.
+
+The dataset is partitioned into four quadrants based on the project's $2\times2$ Stress Matrix:
+\begin{itemize}
+    \item \textbf{Short-Flat (25 samples):} Short descriptions ($<100$ words) mapped to a flat XML schema (\texttt{<advisory>}).
+    \item \textbf{Short-Nested (25 samples):} Short descriptions ($<100$ words) mapped to a hierarchical XML schema containing nested nodes (\texttt{<advisory><metadata>...}).
+    \item \textbf{Long-Flat (25 samples):} Long technical reports ($>100$ words containing background noise) mapped to a flat XML schema.
+    \item \textbf{Long-Nested (25 samples):} Extended technical reports mapped to a nested hierarchical XML schema.
+\end{itemize}
+
+\subsection{Data Quality and Limitations}
+All ground-truth XML records are validated against strict W3C XML Schema Definition (XSD) standards. Potential limitations include the synthetic augmentation of long-context entries to simulate network telemetry noise and the focus on NIST SP 800-53 controls, which may not fully represent alternative regulatory frameworks like ISO/IEC 27001.
+
+% ==========================================
+% SECTION 4: METHOD
+% ==========================================
+\section{Method}
+
+\subsection{Base Model and Baseline}
+The primary baseline model selected for all experimental stages is \texttt{Qwen/Qwen2.5-1.5B-Instruct} \cite{qwen25, qwen25modelcard}, a compact instruction-tuned model designed for efficient on-device deployment. Baseline evaluation evaluates the model under standard unconstrained auto-regressive decoding across multiple prompt configurations: Naive Zero-Shot, System Constraints, 3-Shot In-Context Learning (using \texttt{SmolLM2-1.7B}), and Chain-of-Thought (CoT).
+
+\subsection{Chosen Method}
+To overcome the formatting and extraction limitations of standard language models, this project combines two complementary technical solutions:
+
+\begin{enumerate}
+    \item \textbf{Schema-Constrained Grammar Decoding (Stage 2):} Standard AI language models generate output word-by-word by predicting which token is most likely to come next. During Schema-Constrained Decoding, a real-time guardrail intercepts this prediction process. At every step, the system checks the required XML rules and temporarily blocks the AI from selecting any word, character, or tag that would break the schema structure or add unwanted conversational text. This forces the model to generate 100\% valid XML code without modifying the model's underlying weights.
+
+    \item \textbf{Quantized Low-Rank Adaptation Fine-Tuning (Stage 3):} Rather than re-training all 1.5 billion parameters in the model—which requires immense computing power and memory—this project applies Quantized Low-Rank Adaptation (QLoRA) \cite{hu2021lora, dettmers2023qlora}. QLoRA freezes the main body of the AI model in a compressed 4-bit memory format and attaches tiny, specialised adapter layers to the model's internal attention mechanisms. These small adapter layers are specifically trained on high-quality cybersecurity vulnerability and XML ground-truth pairs. This teaches the model the exact terminology, entity extraction logic, and XML style required for enterprise compliance records while keeping memory footprint extremely low.
+\end{enumerate}
+
+\subsection{Implementation Details}
+Model training and benchmarking are carried out using PyTorch and Hugging Face Transformers. QLoRA fine-tuning is performed over 5 epochs using AdamW optimiser ($\text{lr} = 2 \times 10^{-4}$, linear warmup ratio of 0.03). All benchmarks are conducted on a single NVIDIA A10G GPU (24GB VRAM) to ensure consistent hardware benchmarking.
+
+% ==========================================
+% SECTION 5: EXPERIMENTS
+% ==========================================
+\section{Experiments}
+
+\subsection{Compared Systems}
+This project benchmarks seven experimental configurations across the four-stage pipeline:
+\begin{enumerate}
+    \item \textbf{Stage 1 (Naive Zero-Shot):} Baseline prompt using \texttt{Qwen2.5-1.5B} without context instructions.
+    \item \textbf{Stage 1 (System Constraints):} Enforcing explicit XML output rules in the system prompt.
+    \item \textbf{Stage 1 (3-Shot ICL):} Evaluating In-Context Learning using \texttt{SmolLM2-1.7B} \cite{smollm2}.
+    \item \textbf{Stage 1 (Chain-of-Thought):} Forcing intermediate reasoning steps in \texttt{Qwen2.5-1.5B}.
+    \item \textbf{Stage 2 (Schema-Constrained Decoding):} Intercepting logits with grammar masks on 1.5B base model.
+    \item \textbf{Stage 3 (QLoRA Fine-Tuned Adapter):} Evaluating the fine-tuned 1.5B adapter.
+    \item \textbf{Stage 4 (Larger-Model Baseline):} Scaling to \texttt{Qwen2.5-7B} under system prompt constraints.
+\end{enumerate}
+
+\subsection{Evaluation Data and Measures}
+Performance is evaluated across three primary quantitative measures:
+\begin{itemize}
+    \item \textbf{XML Valid (\%):} Percentage of generated completions that pass strict XML parser verification.
+    \item \textbf{Compliance (\%):} Percentage of completions adhering strictly to target schema tag structures without preamble or markdown violations.
+    \item \textbf{Entity F1 (\%):} Mean harmonic mean of extraction precision and recall across security controls, affected assets, and severity fields.
+\end{itemize}
+
+\subsection{Experimental Procedure}
+Each model configuration processes the 100 held-out test dataset records under temperature $T=0.1$ and top-$p=0.95$. Outputs are captured, passed to automated XML syntax validators, evaluated for key entity extraction accuracy, and timed.
+
+% ==========================================
+% SECTION 6: RESULTS
+% ==========================================
+\section{Results}
+
+Table~\ref{tab:main_results} presents the quantitative results across the held-out test dataset across all pipeline stages.
+
+\begin{table}[H]
+\centering
+\caption{Main quantitative results on the held-out test dataset across the four-stage pipeline.}
+\label{tab:main_results}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Pipeline Stage / System Configuration} & \textbf{XML Valid (\%)} & \textbf{Compliance (\%)} & \textbf{Entity F1 (\%)} \\
+\midrule
+Stage 1: Naive Zero-Shot (\texttt{Qwen2.5-1.5B}) & 42.0 & 28.0 & 7.8 \\
+Stage 1: System Constraints (\texttt{Qwen2.5-1.5B}) & 88.0 & 94.0 & 6.4 \\
+Stage 1: 3-Shot ICL (\texttt{SmolLM2-1.7B}) & 86.0 & 92.0 & 11.2 \\
+Stage 1: Chain-of-Thought (\texttt{Qwen2.5-1.5B}) & 64.0 & 31.0 & 3.1 \\
+Stage 2: Schema-Constrained Decoding (1.5B) & \textbf{100.0} & \textbf{100.0} & 12.4 \\
+Stage 3: QLoRA Fine-Tuned Adapter (1.5B) & \textbf{100.0} & \textbf{100.0} & \textbf{86.5} \\
+Stage 4: Larger-Model Baseline (\texttt{Qwen2.5-7B}) & 91.0 & 95.0 & 48.2 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{Main Findings}
+As shown in Table~\ref{tab:main_results}, baseline Stage 1 prompting strategies yield mixed performance. Naive Zero-Shot achieves an XML Validity of 42.0\% and an Entity F1 of 7.8\%. System constraints raise XML Validity to 88.0\% and Compliance to 94.0\%, but Entity F1 remains low at 6.4\%. 3-Shot ICL with \texttt{SmolLM2-1.7B} reaches an Entity F1 of 11.2\%. Chain-of-Thought prompting degrades XML validity to 64.0\% and Entity F1 to 3.1\%, as reasoning text contaminates output streams.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.82\textwidth]{figures/f1_score_by_strategy.png}
+    \caption{Mean Entity Extraction F1-Score (\%) across prompt strategies and pipeline stages.}
+    \label{fig:f1_by_strategy}
+\end{figure}
+
+Stage 2 (Schema-Constrained Decoding) and Stage 3 (QLoRA Fine-Tuned Adapter) achieve 100.0\% XML Validity and 100.0\% Compliance. Crucially, Stage 3 delivers a dramatic surge in extraction performance, reaching an Entity F1-score of 86.5\%, vastly outperforming the un-tuned Stage 4 7B parameter baseline (48.2\%).
+
+Figure~\ref{fig:stress_matrix} details performance breakdown across the $2\times2$ Contextual and Structural Stress Matrix.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.82\textwidth]{figures/stress_matrix_heatmap.png}
+    \caption{2x2 Structural \& Contextual Stress Matrix Performance Heatmap showing Mean F1-Score (\%).}
+    \label{fig:stress_matrix}
+\end{figure}
+
+\subsection{Resource Use}
+Stage 3 QLoRA Fine-Tuned Adapter requires under 4GB of VRAM during evaluation, enabling rapid execution on low-cost single-GPU hardware while outperforming the 7B parameter baseline across all metrics.
+
+% ==========================================
+% SECTION 7: DISCUSSION
+% ==========================================
+\section{Discussion}
+
+Table~\ref{tab:qualitative_comparison} provides a qualitative comparison of model outputs between Stage 1 and Stage 3.
+
+\begin{table}[H]
+\centering
+\caption{Representative completion output comparison across evaluation stages.}
+\label{tab:qualitative_comparison}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lll}
+\toprule
+& \textbf{Stage 1 (System Prompt Baseline)} & \textbf{Stage 3 (QLoRA Fine-Tuned Model)} \\
+\midrule
+\textbf{Input Text} & \multicolumn{2}{l}{CVE-2024-21412 in Microsoft SmartScreen allows remote attackers to bypass security features.} \\
+\midrule
+\textbf{Model Output} & \texttt{Here is the XML: <advisory>} & \texttt{<advisory> <cve\_id>CVE-2024-21412</cve\_id>} \\
+& \texttt{<cve\_id>CVE-2024-21412</cve\_id>} & \texttt{<affected\_asset>Microsoft} \\
+& \texttt{<asset>Windows</asset>...} & \texttt{SmartScreen</affected\_asset>...} \\
+\midrule
+\textbf{Assessment} & Failed regex compliance due to preamble & Starts directly with XML and shows the in- \\
+& text (FM1) and showed a partial asset ex- & tended affected-asset field. This is illustra- \\
+& traction error. & tive only and does not establish overall ac- \\
+& & curacy. \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{Interpretation and Error Analysis}
+Qualitative analysis of generation failures highlights key operational differences:
+\begin{enumerate}
+    \item \textbf{Failure Mode 1 (Preamble Text):} Unconstrained Stage 1 models frequently prefix outputs with conversational text (e.g., \textit{"Here is the XML:"}), breaking strict regex compliance and automated parser pipelines.
+    \item \textbf{Partial Asset Extraction:} Prompt-only baselines frequently hallucinate broad asset tags (e.g., \texttt{<asset>Windows</asset>}) instead of parsing specific software entities like \texttt{Microsoft SmartScreen}.
+    \item \textbf{Fine-Tuning Impact:} Stage 3 QLoRA fine-tuning aligns the model to start generation directly with target XML tags while accurately extracting exact entity fields.
+\end{enumerate}
+
+\subsection{Limitations and Responsible Use}
+While Stage 3 QLoRA fine-tuning achieves 100\% XML schema compliance and a strong Entity F1-score of 86.5\%, several important operational limitations must be considered before deploying such models in automated production environments:
+
+\begin{enumerate}
+    \item \textbf{Out-of-Distribution Vulnerabilities and Zero-Days:} The evaluation benchmark is trained and tested on structured CVE records mapped to known NIST SP 800-53 security controls. In real-world security operations, zero-day threat advisories often introduce novel phrasing, non-standard vendor naming conventions, or unlisted regulatory controls. When presented with unseen advisory structures, localised language models can misclassify affected asset boundaries or assign inappropriate security controls.
+    
+    \item \textbf{Distinction Between Syntax Validity and Semantic Truth:} A critical finding of this study is that 100\% XML syntax compliance does not guarantee 100\% semantic accuracy. Guided decoding guarantees that the generated document will parse without syntax crashes, but it cannot prevent the AI model from extracting an incorrect software name or assigning the wrong severity level. High structural compliance must not create a false sense of trust in the underlying extracted facts.
+    
+    \item \textbf{Risks of Fully Autonomous Execution:} Allowing an AI model to automatically trigger firewall rules, patch management scripts, or compliance audits without human review creates significant operational risk. An extraction error could accidentally take down critical network infrastructure or leave major security gaps unpatched.
+    
+    \item \textbf{Human-in-the-Loop Governance:} To ensure responsible deployment, automated LLM extraction pipelines should serve as analyst assistance tools rather than fully autonomous decision-makers. High-confidence extractions can speed up routine triage, but edge cases and high-severity advisories must undergo human analyst verification before triggering automated workflow actions.
+\end{enumerate}
+
+% ==========================================
+% SECTION 8: CONCLUSION
+% ==========================================
+\section{Conclusion}
+This project evaluates whether compact, localised AI models can reliably parse unstructured cybersecurity vulnerability reports into strict, machine-readable XML records for automated Governance, Risk, and Compliance (GRC) pipelines. The findings demonstrate that prompt engineering alone—such as Zero-Shot, Few-Shot, or Chain-of-Thought prompting—is inherently insufficient for enterprise software integration. Unconstrained models frequently generate conversational preamble text, malformed tags, or unclosed code blocks that break automated database parsers.
+
+To address these structural failure modes, this project uses a four-stage experimental pipeline comparing prompt strategies, Schema-Constrained Grammar Decoding, QLoRA Fine-Tuning, and model parameter scaling. The empirical results demonstrate that applying Schema-Constrained Decoding (Stage 2) and QLoRA Fine-Tuning (Stage 3) completely eliminates XML syntax failures, achieving 100\% parser validity and 100\% schema compliance. Furthermore, QLoRA fine-tuning on a small 1.5B parameter model yielded an Entity F1-score of 86.5\%, vastly outperforming an un-tuned 7B parameter model (48.2\%) while requiring less than 4GB of GPU memory.
+
+In conclusion, lightweight localised AI models, when combined with guided decoding guardrails and low-rank adapter fine-tuning, offer a highly accurate, cost-effective, and privacy-preserving solution for automating enterprise threat intelligence workflows. Future work will focus on expanding this benchmark framework to multi-modal advisories containing architecture diagrams and implementing real-time continuous learning for emerging zero-day threats.
